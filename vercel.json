@@ -9,7 +9,8 @@
   ],
   "functions": {
     "api/*.js": {
-      "maxDuration": 15
+      "maxDuration": 30,
+      "includeFiles": "db/**"
     }
   }
 }

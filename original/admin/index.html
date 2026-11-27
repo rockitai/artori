@@ -90,13 +90,17 @@ function showLogin(){
 }
 async function loadAll(){
   const r=await api("data");
-  if(!r.ok){toast("שגיאת טעינה: "+r.error.message);return}
+  if(!r.ok){state.cats=[];state.prods=[];state.orders=[];return}
   state.cats=r.data.categories;state.prods=r.data.products;state.orders=r.data.orders;
 }
 function renderShell(){
   $("#app").innerHTML=`<header><h1>ניהול החנות</h1>
   <nav>${[["orders","הזמנות"],["products","מוצרים"],["categories","קטגוריות"]].map(([k,l])=>`<button data-t="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("")}</nav>
-  <button id="out">התנתקות</button></header><main id="main"></main><dialog id="dlg"></dialog>`;
+  <button id="out">התנתקות</button></header>${state.cats.length?"":`<div class="card" style="max-width:1100px;margin:16px auto"><b>הדאטאבייס ריק.</b> <span class="mut">ייצור את הטבלאות ויטען את הקטגוריות והמוצרים מהאתר המקורי.</span> <button class="primary" id="setup">הקמת דאטאבייס</button></div>`}<main id="main"></main><dialog id="dlg"></dialog>`;
+  if($("#setup"))$("#setup").onclick=async()=>{$("#setup").disabled=true;$("#setup").textContent="מקים...";
+    const r=await api("setup",{method:"POST",body:{}});
+    if(!r.ok){toast("ההקמה נכשלה: "+r.error.message);$("#setup").disabled=false;$("#setup").textContent="הקמת דאטאבייס";return}
+    toast(`נטענו ${r.data.categories} קטגוריות ו-${r.data.products} מוצרים`);await loadAll();renderShell()};
   document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{state.tab=b.dataset.t;renderShell()});
   $("#out").onclick=async()=>{await api("logout",{method:"POST",body:{}});showLogin()};
   ({orders:viewOrders,products:viewProducts,categories:viewCats})[state.tab]();

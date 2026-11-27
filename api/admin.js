@@ -1,5 +1,7 @@
 import { put } from "@vercel/blob";
-import { q, json, readJson, isUuid, safeEqual, isAdmin, sessionCookie, clearCookie } from "../lib/util.js";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { q, json, readJson, isUuid, safeEqual, isAdmin, sessionCookie, clearCookie, runScript } from "../lib/util.js";
 
 // Admin API. One endpoint, routed by ?r=. Everything except login requires the signed session cookie.
 const ORDER_ST = ["pending", "paid", "processing", "shipped", "completed", "cancelled", "refunded"];
@@ -34,7 +36,7 @@ async function handle(request) {
   if (r === "login" && m === "POST") {
     const b = await readJson(request);
     const pw = process.env.ADMIN_PASSWORD;
-    if (!pw || !process.env.SESSION_SECRET) return json({ error: "not_configured" }, 500);
+    if (!pw) return json({ error: "not_configured", message: "ADMIN_PASSWORD לא מוגדר" }, 500);
     if (!b || !safeEqual(b.password ?? "", pw)) { await new Promise((s) => setTimeout(s, 800)); return json({ error: "bad_password" }, 401); }
     return json({ ok: true }, 200, { "Set-Cookie": sessionCookie() });
   }
@@ -47,6 +49,15 @@ async function handle(request) {
   if (m !== "GET" && r !== "upload" && m !== "DELETE" && !ct.includes("application/json")) return json({ error: "bad_content_type" }, 415);
 
   if (r === "me") return json({ ok: true });
+
+  // One-time (idempotent) DB setup: schema + seed files bundled from /db.
+  if (r === "setup" && m === "POST") {
+    const dir = path.join(process.cwd(), "db");
+    const files = ["schema.sql", "seed_1_categories.sql", "seed_2_products_1.sql", "seed_3_products_2.sql", "seed_4_products_3.sql", "seed_5_products_4.sql"];
+    for (const f of files) await runScript(await readFile(path.join(dir, f), "utf8"));
+    const [c] = await q("select (select count(*) from categories)::int as categories, (select count(*) from products)::int as products");
+    return json({ ok: true, ...c });
+  }
 
   if (r === "data" && m === "GET") {
     const [categories, products, orders] = await Promise.all([
