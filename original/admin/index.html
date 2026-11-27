@@ -53,11 +53,15 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <body>
 <div id="app"></div>
 <div id="msg"></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
-const SB_URL="https://qeolqmcqffiycwicyaas.supabase.co";
-const SB_KEY="sb_publishable_Bs5skyWI5FVG9sRdbGn6EA_F8CXYdwD";
-const sb=supabase.createClient(SB_URL,SB_KEY);
+async function api(r,{method="GET",id,body,form}={}){
+  const u="/api/admin?r="+r+(id?"&id="+encodeURIComponent(id):"");
+  const opt={method,credentials:"same-origin",headers:{}};
+  if(form)opt.body=form;else if(body!==undefined){opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(body)}
+  const res=await fetch(u,opt);let data=null;try{data=await res.json()}catch{}
+  if(res.status===401&&r!=="login"){showLogin();throw new Error("unauthorized")}
+  return {ok:res.ok,status:res.status,data,error:res.ok?null:{message:(data&&(data.message||data.error))||("HTTP "+res.status)}};
+}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=n=>"₪"+Number(n||0).toLocaleString("he-IL",{maximumFractionDigits:2});
@@ -70,41 +74,31 @@ const STOCK_ST={in_stock:"במלאי",out_of_stock:"אזל",on_backorder:"בהז
 let state={tab:"orders",cats:[],prods:[],orders:[]};
 
 async function boot(){
-  const {data:{session}}=await sb.auth.getSession();
-  if(!session)return showLogin();
-  const {data:ok,error}=await sb.rpc("is_admin");
-  if(error||!ok){
-    $("#app").innerHTML=`<div id="login" class="card"><h2>אין הרשאה</h2><p class="mut">המשתמש ${esc(session.user.email)} אינו מנהל.</p><button id="out">התנתקות</button></div>`;
-    $("#out").onclick=async()=>{await sb.auth.signOut();showLogin()};return;
-  }
+  const r=await fetch("/api/admin?r=me",{credentials:"same-origin"});
+  if(!r.ok)return showLogin();
   await loadAll();renderShell();
 }
 function showLogin(){
   $("#app").innerHTML=`<form id="login" class="card"><h2>כניסה לניהול</h2>
-  <label>אימייל</label><input id="em" type="email" autocomplete="username" required>
+  <label>סיסמה</label><input id="pw" type="password" autocomplete="current-password" required>
   <p id="err" class="mut" style="color:var(--bad)"></p>
-  <button class="primary" style="width:100%">שלחו לי קישור כניסה</button>
-  <p class="mut" style="font-size:13px">נשלח אליכם מייל עם קישור חד-פעמי. אין סיסמה.</p></form>`;
+  <button class="primary" style="width:100%">כניסה</button></form>`;
   $("#login").onsubmit=async e=>{e.preventDefault();
-    const email=$("#em").value.trim();
-    const {error}=await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin+"/admin/"}});
-    if(error){$("#err").textContent=error.status===429?"נשלחו יותר מדי מיילים, נסו שוב בעוד כמה דקות":"השליחה נכשלה: "+error.message;return}
-    $("#login").innerHTML=`<h2>בדקו את המייל</h2><p>שלחנו קישור כניסה אל <b>${esc(email)}</b>. לחצו עליו כדי להיכנס.</p><p class="mut">לא הגיע? בדקו בספאם.</p>`;};
+    const r=await api("login",{method:"POST",body:{password:$("#pw").value}});
+    if(!r.ok){$("#err").textContent=r.status===401?"סיסמה שגויה":"שגיאה: "+r.error.message;return}
+    boot();};
 }
 async function loadAll(){
-  const [c,p,o]=await Promise.all([
-    sb.from("categories").select("*").order("sort_order").order("name"),
-    sb.from("products").select("*").order("sort_order").order("created_at",{ascending:false}),
-    sb.from("orders").select("*,order_items(*)").order("created_at",{ascending:false}).limit(500)]);
-  [c,p,o].forEach(r=>{if(r.error)toast("שגיאת טעינה: "+r.error.message)});
-  state.cats=c.data||[];state.prods=p.data||[];state.orders=o.data||[];
+  const r=await api("data");
+  if(!r.ok){toast("שגיאת טעינה: "+r.error.message);return}
+  state.cats=r.data.categories;state.prods=r.data.products;state.orders=r.data.orders;
 }
 function renderShell(){
   $("#app").innerHTML=`<header><h1>ניהול החנות</h1>
   <nav>${[["orders","הזמנות"],["products","מוצרים"],["categories","קטגוריות"]].map(([k,l])=>`<button data-t="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("")}</nav>
   <button id="out">התנתקות</button></header><main id="main"></main><dialog id="dlg"></dialog>`;
   document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{state.tab=b.dataset.t;renderShell()});
-  $("#out").onclick=async()=>{await sb.auth.signOut();showLogin()};
+  $("#out").onclick=async()=>{await api("logout",{method:"POST",body:{}});showLogin()};
   ({orders:viewOrders,products:viewProducts,categories:viewCats})[state.tab]();
 }
 const catName=id=>(state.cats.find(c=>c.id===id)||{}).name||"—";
@@ -142,7 +136,7 @@ function orderDialog(id){
   <div class="row" style="margin-top:14px"><button class="primary" id="sv">שמירה</button><button id="cl">סגירה</button></div>`;
   d.showModal();$("#cl").onclick=()=>d.close();
   $("#sv").onclick=async()=>{const patch={status:$("#os").value,payment_status:$("#ps").value,admin_notes:$("#an").value||null};
-    const {error}=await sb.from("orders").update(patch).eq("id",id);
+    const {error}=await api("order",{method:"PATCH",id,body:patch});
     if(error)return toast("שגיאה: "+error.message);Object.assign(o,patch);d.close();toast("נשמר");viewOrders()};
 }
 
@@ -156,7 +150,6 @@ function viewProducts(){
     document.querySelectorAll("#tb tr.click").forEach(r=>r.onclick=()=>productDialog(r.dataset.id))};
   $("#q").oninput=draw;$("#fc").onchange=draw;draw();$("#add").onclick=()=>productDialog(null);
 }
-function slugify(s){const t=String(s).toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");return (t||"item")+"-"+Math.random().toString(36).slice(2,7)}
 function productDialog(id){
   const isNew=!id;const p=isNew?{name:"",slug:"",price:0,images:[],stock_status:"in_stock",is_active:true,is_featured:false,sort_order:0}:{...state.prods.find(x=>x.id===id)};
   let imgs=[...(p.images||[])];const d=$("#dlg");
@@ -178,11 +171,10 @@ function productDialog(id){
   <div class="row" style="margin-top:14px"><button class="primary" id="sv">שמירה</button>${isNew?"":'<button class="danger" id="del">מחיקה</button>'}<button id="cl">ביטול</button></div>`;
   d.showModal();drawImgs();$("#cl").onclick=()=>d.close();
   $("#f_file").onchange=async e=>{for(const f of e.target.files){
-      const ext=(f.name.split(".").pop()||"jpg").toLowerCase().replace(/[^a-z0-9]/g,"");
-      const path=`${Date.now()}-${Math.random().toString(36).slice(2,7)}.${ext}`;
-      const {error}=await sb.storage.from("products").upload(path,f,{contentType:f.type,upsert:false});
-      if(error){toast("העלאה נכשלה: "+error.message);continue}
-      imgs.push(sb.storage.from("products").getPublicUrl(path).data.publicUrl);drawImgs()}
+      const fd=new FormData();fd.append("file",f);
+      const r=await api("upload",{method:"POST",form:fd});
+      if(!r.ok){toast("העלאה נכשלה: "+r.error.message);continue}
+      imgs.push(r.data.url);drawImgs()}
     e.target.value=""};
   $("#sv").onclick=async()=>{
     const name=$("#f_name").value.trim();if(!name)return toast("חסר שם");
@@ -192,13 +184,12 @@ function productDialog(id){
     const row={name,category_id:$("#f_cat").value||null,sku:$("#f_sku").value.trim()||null,price,sale_price:sale,stock_status:$("#f_stock").value,
       stock_qty:$("#f_qty").value===""?null:parseInt($("#f_qty").value,10),description:$("#f_desc").value||null,images:imgs,
       is_active:$("#f_act").checked,is_featured:$("#f_feat").checked,sort_order:parseInt($("#f_sort").value,10)||0};
-    let r;if(isNew){row.slug=slugify(name);r=await sb.from("products").insert(row).select().single()}
-    else r=await sb.from("products").update(row).eq("id",id).select().single();
+    const r=await api("product",{method:isNew?"POST":"PUT",id,body:row});
     if(r.error)return toast("שגיאה: "+r.error.message);
     if(isNew)state.prods.unshift(r.data);else state.prods[state.prods.findIndex(x=>x.id===id)]=r.data;
     d.close();toast("נשמר");viewProducts()};
   if(!isNew)$("#del").onclick=async()=>{if(!confirm("למחוק את המוצר? אי אפשר לשחזר. (אפשר במקום זה לבטל 'פעיל באתר')"))return;
-    const {error}=await sb.from("products").delete().eq("id",id);if(error)return toast("שגיאה: "+error.message);
+    const {error}=await api("product",{method:"DELETE",id});if(error)return toast("שגיאה: "+error.message);
     state.prods=state.prods.filter(x=>x.id!==id);d.close();toast("נמחק");viewProducts()};
 }
 
@@ -219,13 +210,12 @@ function catDialog(id){
   d.showModal();$("#cl").onclick=()=>d.close();
   $("#sv").onclick=async()=>{const name=$("#c_name").value.trim();if(!name)return toast("חסר שם");
     const row={name,parent_id:$("#c_par").value||null,sort_order:parseInt($("#c_sort").value,10)||0,is_active:$("#c_act").checked};
-    let r;if(isNew){row.slug=slugify(name);r=await sb.from("categories").insert(row).select().single()}
-    else r=await sb.from("categories").update(row).eq("id",id).select().single();
+    const r=await api("category",{method:isNew?"POST":"PUT",id,body:row});
     if(r.error)return toast("שגיאה: "+r.error.message);
     if(isNew)state.cats.push(r.data);else state.cats[state.cats.findIndex(x=>x.id===id)]=r.data;
     d.close();toast("נשמר");viewCats()};
   if(!isNew)$("#del").onclick=async()=>{if(!confirm("למחוק את הקטגוריה? המוצרים שבה יישארו בלי קטגוריה."))return;
-    const {error}=await sb.from("categories").delete().eq("id",id);if(error)return toast("שגיאה: "+error.message);
+    const {error}=await api("category",{method:"DELETE",id});if(error)return toast("שגיאה: "+error.message);
     state.cats=state.cats.filter(x=>x.id!==id);d.close();toast("נמחק");viewCats()};
 }
 boot();
