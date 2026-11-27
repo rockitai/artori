@@ -2,6 +2,14 @@
   "outputDirectory": "original",
   "cleanUrls": false,
   "rewrites": [
-    { "source": "/zapi/:path*", "destination": "https://api.zappy5.com/:path*" }
-  ]
+    {
+      "source": "/zapi/:path*",
+      "destination": "https://api.zappy5.com/:path*"
+    }
+  ],
+  "functions": {
+    "api/*.js": {
+      "maxDuration": 15
+    }
+  }
 }
